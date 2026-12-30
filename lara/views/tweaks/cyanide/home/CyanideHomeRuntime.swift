@@ -173,6 +173,56 @@ enum CyanideHomeRuntime {
             }
         }
     }
+
+    /// Repeating SpringBoard RemoteCall loop on the shared serial executor, for
+    /// app-driven per-frame tweaks (Cylinder Reborn, Dock 3D). Each `tick` runs
+    /// under the operation gate with the session bound and must itself be the
+    /// kind of short, self-contained frame those engines expose; returning
+    /// false ends the loop. The returned timer is owned by the caller, which
+    /// MUST cancel it on stop / onDisappear / background. `onStop` runs once on
+    /// the main thread when the loop ends for any reason (tick returned false,
+    /// stale lifecycle generation, or a broken session).
+    @discardableResult
+    static func startLiveLoop(_ mgr: laramgr, name: String, intervalMs: Int,
+                              tick: @escaping (RemoteCall) -> Bool,
+                              onStop: (() -> Void)? = nil) -> DispatchSourceTimer? {
+        bootstrap()
+        guard mgr.rcready, !mgr.appInBackground, !mgr.lifecycleTeardownInFlight,
+              !mgr.backgroundSuspendInFlight, let proc = mgr.sbProc, !proc.isBroken else {
+            return nil
+        }
+        let generation = mgr.lifecycleGeneration
+        let interval = max(1, intervalMs)
+        let timer = DispatchSource.makeTimerSource(queue: springBoardQueue)
+        timer.schedule(deadline: .now(),
+                       repeating: .milliseconds(interval),
+                       leeway: .milliseconds(max(1, interval / 4)))
+        timer.setEventHandler {
+            // Still the same SpringBoard session we started on?
+            guard mgr.lifecycleGeneration == generation, !proc.isBroken else {
+                timer.cancel()
+                DispatchQueue.main.async { onStop?() }
+                return
+            }
+            // Session draining (lifecycle teardown in flight): skip this frame.
+            guard ch_remote_begin_operation() else { return }
+            defer { ch_remote_end_operation() }
+            guard mgr.lifecycleGeneration == generation, !proc.isBroken else {
+                timer.cancel()
+                DispatchQueue.main.async { onStop?() }
+                return
+            }
+            ch_remote_set_session(proc)
+            let ok = tick(proc)
+            if !ok || proc.isBroken {
+                timer.cancel()
+                DispatchQueue.main.async { onStop?() }
+            }
+        }
+        timer.resume()
+        mgr.logmsg("(ch) \(name) live loop started")
+        return timer
+    }
 }
 
 struct CyanideHomeStatusBanner: View {

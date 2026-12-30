@@ -66,6 +66,14 @@ struct CylinderTweaksView: View {
                         .disabled(!mgr.dsready)
                 }
 
+                Section(header: HeaderLabel(text: "Live Engine (RemoteCall)", icon: "cube.transparent"),
+                        footer: Text("App-driven live transitions ported from L1ght. Instead of injecting Lua into SpringBoard, lara reads the Home Screen scroll offset each frame over RemoteCall and writes the layer transforms itself. These WORK on this port; keep lara in the foreground while a loop runs.")) {
+                    NavigationLink("Cylinder Reborn (Live)", destination: CylinderRebornView(mgr: mgr))
+                        .disabled(!mgr.rcready)
+                    NavigationLink("Dock 3D", destination: Dock3DView(mgr: mgr))
+                        .disabled(!mgr.rcready)
+                }
+
                 Section(header: HeaderLabel(text: "Bundled Scripts", icon: "doc.text")) {
                     HStack {
                         Text(L("Effects"))
